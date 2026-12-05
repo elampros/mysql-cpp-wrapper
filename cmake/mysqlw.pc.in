@@ -4,8 +4,8 @@ libdir=${prefix}/@CMAKE_INSTALL_LIBDIR@
 includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 
 Name: mysqlw
-Description: @CMAKE_PROJECT_DESCRIPTION@
+Description: @PROJECT_DESCRIPTION@
 Version: @PROJECT_VERSION@
-Libs: -L${libdir} -lmysqlw @MySQLClient_LIBRARIES@
-Libs.private: -lpthread
+Libs: -L${libdir} -lmysqlw @MYSQLW_PC_LIBS_EXTRA@
+Libs.private: @MYSQLW_PC_LIBS_PRIVATE@
 Cflags: -I${includedir}

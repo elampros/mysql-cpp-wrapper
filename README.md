@@ -1,5 +1,7 @@
 # mysql-cpp-wrapper
 
+[![CI](https://github.com/elampros/mysql-cpp-wrapper/actions/workflows/ci.yml/badge.svg)](https://github.com/elampros/mysql-cpp-wrapper/actions/workflows/ci.yml)
+
 A C++11 wrapper around the MariaDB/MySQL C client library, for services that
 should never see a `MYSQL*`.
 
@@ -85,11 +87,13 @@ Each of these is a bug this library makes impossible rather than discouraged.
 
 ## Supported platforms
 
-Every combination below is built and run by `scripts/test-matrix.sh`.
+Every combination below is built and run on every push, and by
+`scripts/test-matrix.sh` locally.
 
 | | MariaDB 10.11 server | MariaDB 5.5 server |
 | --- | --- | --- |
 | gcc 13, Connector/C 10.11, CMake 3.28 | tested | tested |
+| clang 18, Connector/C 10.11 | tested | tested |
 | **gcc 4.8.5, libmysqlclient 5.5.68, cmake3 3.17 (CentOS 7)** | tested | tested |
 
 CentOS 7 with no devtoolset is the floor, which is why this is C++11 with its
@@ -142,12 +146,24 @@ MYSQLW_TEST_HOST=127.0.0.1 MYSQLW_TEST_PORT=3307 \
 MYSQLW_TEST_USER=mysqlw MYSQLW_TEST_PASSWORD=mysqlw \
 MYSQLW_TEST_DATABASE=mysqlw_test ctest --test-dir build -R integration --output-on-failure
 
-# Or the whole matrix, both compilers and both servers:
+# Or the whole matrix, every compiler and both servers:
 scripts/test-matrix.sh
+
+# And that the installed package can be consumed from outside this tree:
+scripts/test-install.sh
 ```
 
+`scripts/test-install.sh` installs into a throwaway prefix and builds
+[`tests/consumer`](tests/consumer) against it as a separate project, by
+`find_package` and by `pkg-config`. It is the only check that covers the
+installed headers, the exported target and the private linkage, and it is the
+one that proves a consumer's compilation has no C client library in it.
+
 Without `MYSQLW_TEST_DATABASE` the integration tests report themselves as
-skipped, so the suite stays green on a machine with no database.
+skipped, so the suite stays green on a machine with no database. Set
+`MYSQLW_FAIL_ON_SKIP=1` to turn a skip into a failure, which is what CI does: a
+suite that skipped everything because it could not reach a server is a green
+run that tested nothing.
 
 The integration tests are the real proof, so they go after the things that are
 easy to get wrong and hard to notice: every integer width at its limits in both
@@ -170,6 +186,11 @@ The rule that service code never sees raw MySQL elements is enforced twice:
 2. The test and example targets link the library but are **never given the C
    client library's include directory**. A public header that included
    `<mysql.h>` would simply fail to compile.
+3. `tests/consumer` is built against an *installed* copy as a separate project,
+   and its CMakeLists walks what the exported target gives its consumers,
+   transitively, refusing any include directory that holds client headers. The
+   distinction it turns on is `$<LINK_ONLY:...>`, which is exactly what
+   separates a dependency linked `PRIVATE` from one a consumer inherits.
 
 ## Design
 
@@ -179,4 +200,4 @@ hold, the strict conversion rules, and the internals.
 
 ## Licence
 
-Not yet chosen.
+MIT. See [LICENSE](LICENSE).

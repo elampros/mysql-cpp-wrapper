@@ -1,5 +1,6 @@
 #include "Test.hpp"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace mysqlw {
@@ -19,6 +20,16 @@ struct ScopedRunningTest {
     explicit ScopedRunningTest(RunningTest* value) { g_running = value; }
     ~ScopedRunningTest() { g_running = NULL; }
 };
+
+/// True when MYSQLW_FAIL_ON_SKIP asks for a skipped test to count as a
+/// failure. Continuous integration sets it: there, a suite that skips
+/// everything because the database was not configured is a green run that
+/// tested nothing, which is worse than a red one.
+bool failOnSkip() {
+    const char* value = std::getenv("MYSQLW_FAIL_ON_SKIP");
+    if (value == NULL || value[0] == '\0') { return false; }
+    return std::strcmp(value, "0") != 0;
+}
 
 bool matches(const TestCase& testCase, const std::vector<std::string>& filters) {
     if (filters.empty()) { return true; }
@@ -108,7 +119,12 @@ int runAll(int argc, char** argv) {
             }
         }
 
-        if (wasSkipped) {
+        if (wasSkipped && failOnSkip()) {
+            failedNames.push_back(full);
+            std::cout << "[  FAILED  ] " << full << " (skipped: " << skipReason
+                      << "; MYSQLW_FAIL_ON_SKIP is set, so this counts as a failure)"
+                      << std::endl;
+        } else if (wasSkipped) {
             ++skipped;
             std::cout << "[     SKIP ] " << full << " (" << skipReason << ")" << std::endl;
         } else if (running.failures == 0) {

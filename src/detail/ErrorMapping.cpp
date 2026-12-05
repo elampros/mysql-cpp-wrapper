@@ -40,7 +40,6 @@ const unsigned int kErUnknownDatabase = 1049;
 const unsigned int kErHostNotPrivileged = 1130;
 const unsigned int kErHostIsBlocked = 1129;
 const unsigned int kErNotSupportedAuthMode = 1251;
-const unsigned int kErDatabaseAccessDenied = 1044;
 
 const unsigned int kErServerShutdown = 1053;
 const unsigned int kErTooManyConnections = 1040;

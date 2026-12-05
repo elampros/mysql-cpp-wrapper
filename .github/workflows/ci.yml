@@ -1,0 +1,225 @@
+name: CI
+
+# Every combination this project claims to support is built and run here. The
+# claim in the README is only worth as much as this file.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # A current toolchain, against both the newest and the oldest server we
+  # support. Two compilers, because they disagree about what is worth warning
+  # about and both are right often enough to be worth hearing.
+  # ---------------------------------------------------------------------------
+  toolchain:
+    name: ${{ matrix.compiler }} / MariaDB 10.11 and 5.5
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+
+    services:
+      # Reached as 127.0.0.1 on the published port: this job runs on the
+      # runner itself, not in a container.
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: mysqlw_test
+          MARIADB_USER: mysqlw
+          MARIADB_PASSWORD: mysqlw
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+      mariadb55:
+        image: mariadb:5.5
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: mysqlw_test
+          MYSQL_USER: mysqlw
+          MYSQL_PASSWORD: mysqlw
+        ports:
+          - 3308:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      MYSQLW_TEST_HOST: 127.0.0.1
+      MYSQLW_TEST_USER: mysqlw
+      MYSQLW_TEST_PASSWORD: mysqlw
+      MYSQLW_TEST_DATABASE: mysqlw_test
+      # A suite that skips everything because the database was not reachable
+      # is a green run that tested nothing. Here, a skip is a failure.
+      MYSQLW_FAIL_ON_SKIP: 1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the client development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmariadb-dev
+
+      - name: Configure
+        run: >-
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DMYSQLW_WERROR=ON
+
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+
+      - name: Unit tests, and the header isolation check
+        run: ctest --test-dir build -R 'unit|header_isolation' --output-on-failure
+
+      - name: Integration tests against MariaDB 10.11
+        env:
+          MYSQLW_TEST_PORT: 3307
+        run: ctest --test-dir build -R integration --output-on-failure
+
+      - name: Integration tests against MariaDB 5.5
+        env:
+          MYSQLW_TEST_PORT: 3308
+        run: ctest --test-dir build -R integration --output-on-failure
+
+      - name: Examples
+        # They connect with the literal settings in their source, which are the
+        # ones this job provides. Running them keeps them honest: an example
+        # that no longer works is worse than none.
+        run: |
+          ./build/examples/mysqlw_example_quickstart
+          ./build/examples/mysqlw_example_service
+
+  # ---------------------------------------------------------------------------
+  # The platform that decides this project's shape: CentOS 7, gcc 4.8.5,
+  # libmysqlclient 5.5, cmake3. Built in a container and run against the same
+  # two servers, which the container reaches over the host's network.
+  # ---------------------------------------------------------------------------
+  centos7:
+    name: CentOS 7 (gcc 4.8.5, client 5.5)
+    runs-on: ubuntu-24.04
+
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: mysqlw_test
+          MARIADB_USER: mysqlw
+          MARIADB_PASSWORD: mysqlw
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+      mariadb55:
+        image: mariadb:5.5
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: mysqlw_test
+          MYSQL_USER: mysqlw
+          MYSQL_PASSWORD: mysqlw
+        ports:
+          - 3308:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the CentOS 7 image
+        # CentOS 7 is past its end of life, so this pulls packages from
+        # vault.centos.org and the Fedora archive. Those are mirrors of
+        # retired content and are occasionally slow, hence the retries: a
+        # network hiccup there is not a defect in this library.
+        run: |
+          for attempt in 1 2 3; do
+            if docker build -f docker/Dockerfile.centos7 -t mysqlw-centos7 docker/; then
+              exit 0
+            fi
+            echo "image build attempt $attempt failed; retrying"
+            sleep 20
+          done
+          echo "could not build the CentOS 7 image after three attempts" >&2
+          exit 1
+
+      - name: Build and test inside it
+        # --network host so that 127.0.0.1:3307 and :3308 inside the container
+        # are the service containers published on the runner.
+        # The source is mounted read only and copied: the build must not write
+        # into the checkout.
+        run: |
+          docker run --rm --network host \
+            -v "$PWD:/src:ro" \
+            -e MYSQLW_TEST_HOST=127.0.0.1 \
+            -e MYSQLW_TEST_USER=mysqlw \
+            -e MYSQLW_TEST_PASSWORD=mysqlw \
+            -e MYSQLW_TEST_DATABASE=mysqlw_test \
+            -e MYSQLW_FAIL_ON_SKIP=1 \
+            mysqlw-centos7 sh -c '
+              set -e
+              cp -r /src /build && cd /build && rm -rf build build-matrix
+              echo "gcc $(gcc -dumpversion), client $(mysql_config --version), $(cmake --version | head -1)"
+              cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DMYSQLW_WERROR=ON
+              cmake --build build -j"$(nproc)"
+              echo "== unit =="
+              ./build/tests/mysqlw_unit_tests
+              echo "== integration against MariaDB 10.11 =="
+              MYSQLW_TEST_PORT=3307 ./build/tests/mysqlw_integration_tests
+              echo "== integration against MariaDB 5.5 =="
+              MYSQLW_TEST_PORT=3308 ./build/tests/mysqlw_integration_tests
+            '
+
+  # ---------------------------------------------------------------------------
+  # The promise this library exists to keep, checked from the outside: a
+  # separate project consumes the installed package, and the C client library
+  # is not in its compilation.
+  # ---------------------------------------------------------------------------
+  install:
+    name: Installed package, consumed by a separate project
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the client development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libmariadb-dev pkg-config
+
+      - name: Install into a prefix and build a consumer against it
+        run: scripts/test-install.sh "${{ runner.temp }}/install-check"
