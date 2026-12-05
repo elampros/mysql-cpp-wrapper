@@ -1,0 +1,52 @@
+# The oldest platform we support, as a build and test environment.
+#
+# CentOS 7 reached end of life at the end of June 2024 and its mirrors are
+# gone, so every repository here points at the archives:
+#   base/updates/extras -> vault.centos.org
+#   EPEL (for cmake3)   -> archives.fedoraproject.org
+#
+# What this image gives us:
+#   gcc 4.8.5          the C++11 floor the library must compile on
+#   mariadb-devel 5.5  the client library as CentOS 7 base ships it
+#   cmake3 3.17        the oldest CMake we claim to support
+FROM centos:7
+
+# Point the stock repositories at the vault.
+RUN set -eux; \
+    for file in /etc/yum.repos.d/CentOS-*.repo; do \
+        sed -i \
+            -e 's/^mirrorlist=/#mirrorlist=/' \
+            -e 's|^#\?baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|' \
+            "$file"; \
+    done
+
+# EPEL 7 from the Fedora archive, for cmake3.
+RUN set -eux; \
+    printf '%s\n' \
+        '[epel-archive]' \
+        'name=Extra Packages for Enterprise Linux 7 (archived)' \
+        'baseurl=https://archives.fedoraproject.org/pub/archive/epel/7/$basearch/' \
+        'enabled=1' \
+        'gpgcheck=0' \
+        > /etc/yum.repos.d/epel-archive.repo
+
+RUN set -eux; \
+    yum -y install \
+        gcc \
+        gcc-c++ \
+        make \
+        cmake3 \
+        mariadb-devel \
+        mariadb \
+        git \
+        ; \
+    yum clean all; \
+    rm -rf /var/cache/yum
+
+# cmake3 is the real cmake here; make the usual name work too.
+RUN ln -sf /usr/bin/cmake3 /usr/local/bin/cmake \
+ && ln -sf /usr/bin/ctest3 /usr/local/bin/ctest
+
+WORKDIR /src
+
+CMD ["/bin/bash"]

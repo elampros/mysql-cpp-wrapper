@@ -157,6 +157,47 @@ std::ostream& operator<<(std::ostream& stream, ValueType type);
 std::ostream& operator<<(std::ostream& stream, const Value& value);
 
 // ---------------------------------------------------------------------------
+// toValue: turning ordinary C++ values into parameters
+// ---------------------------------------------------------------------------
+//
+// Statement::bind() funnels every parameter through these, which is why there
+// is exactly one place where a C++ type's mapping to SQL is decided. To bind a
+// type of your own, write a toValue() overload for it in the namespace where
+// the type lives; bind() finds it by argument-dependent lookup.
+
+inline Value toValue(NullType) { return Value(); }
+inline Value toValue(bool value) { return Value(value); }
+inline Value toValue(signed char value) { return Value(static_cast<int64_t>(value)); }
+inline Value toValue(short value) { return Value(static_cast<int64_t>(value)); }
+inline Value toValue(int value) { return Value(static_cast<int64_t>(value)); }
+inline Value toValue(long value) { return Value(static_cast<int64_t>(value)); }
+inline Value toValue(long long value) { return Value(static_cast<int64_t>(value)); }
+inline Value toValue(unsigned char value) { return Value(static_cast<uint64_t>(value)); }
+inline Value toValue(unsigned short value) { return Value(static_cast<uint64_t>(value)); }
+inline Value toValue(unsigned int value) { return Value(static_cast<uint64_t>(value)); }
+inline Value toValue(unsigned long value) { return Value(static_cast<uint64_t>(value)); }
+inline Value toValue(unsigned long long value) { return Value(static_cast<uint64_t>(value)); }
+/// A float widens to a double exactly, so nothing is lost on the way in.
+inline Value toValue(float value) { return Value(static_cast<double>(value)); }
+inline Value toValue(double value) { return Value(value); }
+/// A null pointer binds as SQL NULL rather than as an empty string.
+inline Value toValue(const char* value) { return Value(value); }
+inline Value toValue(const std::string& value) { return Value(value); }
+inline Value toValue(const Blob& value) { return Value(value); }
+inline Value toValue(const Date& value) { return Value(value); }
+inline Value toValue(const Time& value) { return Value(value); }
+inline Value toValue(const DateTime& value) { return Value(value); }
+inline Value toValue(const Decimal& value) { return Value(value); }
+inline Value toValue(const Value& value) { return value; }
+
+/// An empty Nullable binds as SQL NULL.
+template <typename T>
+Value toValue(const Nullable<T>& value) {
+    if (value.isNull()) { return Value(); }
+    return toValue(value.value());
+}
+
+// ---------------------------------------------------------------------------
 // get<T>() specialisations
 // ---------------------------------------------------------------------------
 

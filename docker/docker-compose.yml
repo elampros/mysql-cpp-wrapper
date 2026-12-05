@@ -1,0 +1,44 @@
+# Servers for the integration tests.
+#
+#   docker compose -f docker/docker-compose.yml up -d mariadb
+#   MYSQLW_TEST_HOST=127.0.0.1 MYSQLW_TEST_PORT=3307 \
+#   MYSQLW_TEST_USER=mysqlw MYSQLW_TEST_PASSWORD=mysqlw \
+#   MYSQLW_TEST_DATABASE=mysqlw_test ctest --test-dir build --output-on-failure
+#
+# The ports are deliberately not 3306, so that these cannot be confused with a
+# server you actually care about.
+services:
+  # The version most services run against today.
+  mariadb:
+    image: mariadb:10.11
+    ports:
+      - "3307:3306"
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: mysqlw_test
+      MARIADB_USER: mysqlw
+      MARIADB_PASSWORD: mysqlw
+    command:
+      - --innodb-lock-wait-timeout=5
+      - --max-connections=100
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # The era CentOS 7 belongs to. Worth running the suite against as well: it
+  # has no microsecond precision in temporal types and it is happy to store the
+  # zero date, both of which the wrapper has to cope with.
+  mariadb55:
+    image: mariadb:5.5
+    profiles: ["legacy"]
+    ports:
+      - "3308:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: mysqlw_test
+      MYSQL_USER: mysqlw
+      MYSQL_PASSWORD: mysqlw
+    command:
+      - --innodb-lock-wait-timeout=5
