@@ -32,3 +32,6 @@ install_manifest.txt
 # Local secrets / test configuration
 .env
 tests/local_config.*
+
+# Matrix script build directory
+build-matrix/
