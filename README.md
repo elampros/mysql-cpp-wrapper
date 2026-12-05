@@ -192,6 +192,12 @@ The rule that service code never sees raw MySQL elements is enforced twice:
    distinction it turns on is `$<LINK_ONLY:...>`, which is exactly what
    separates a dependency linked `PRIVATE` from one a consumer inherits.
 
+## What is not done
+
+[ROADMAP.md](ROADMAP.md) lists the open items: streaming results, and the
+parts of the surface that are written but not covered by a test. Nothing there
+is a known defect, but nothing there should be trusted either.
+
 ## Design
 
 [DESIGN.md](DESIGN.md) covers the decisions and why each was made: the error
