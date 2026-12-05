@@ -27,6 +27,11 @@ public:
     const std::string& sql() const { return sql_; }
     std::size_t parameterCount() const { return parameters_.size(); }
 
+    /// True when the prepared statement produces a result set. Known from the
+    /// prepare, before anything is executed, which is what lets query() and
+    /// execute() refuse each other's statements without side effects.
+    bool producesRows() const { return producesRows_; }
+
     void bind(std::size_t index, const Value& value);
     void clearParameters();
 
@@ -77,6 +82,7 @@ private:
     std::vector<NativeBool> parameterNullFlags_;
     uint64_t affectedRows_;
     uint64_t lastInsertId_;
+    bool producesRows_;
 };
 
 } // namespace detail

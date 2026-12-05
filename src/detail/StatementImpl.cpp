@@ -34,7 +34,8 @@ const my_ulonglong kUnknownRowCount = static_cast<my_ulonglong>(-1);
 } // namespace
 
 StatementImpl::StatementImpl(std::shared_ptr<ConnectionHandle> handle, const std::string& sql)
-    : handle_(std::move(handle)), sql_(sql), statement_(NULL), affectedRows_(0), lastInsertId_(0) {
+    : handle_(std::move(handle)), sql_(sql), statement_(NULL), affectedRows_(0),
+      lastInsertId_(0), producesRows_(false) {
     ensureReady();
     UseScope scope(*handle_);
 
@@ -63,6 +64,13 @@ StatementImpl::StatementImpl(std::shared_ptr<ConnectionHandle> handle, const std
     }
 
     parameters_.resize(static_cast<std::size_t>(mysql_stmt_param_count(statement_)));
+
+    // The prepare response carries the result set's shape, so we already know
+    // whether this statement returns rows. Finding out now rather than after
+    // executing is what makes "query() on an INSERT" an error that changes
+    // nothing: the mistake is caught before the row is written.
+    producesRows_ = mysql_stmt_field_count(statement_) > 0;
+
     handle_->registerStatement(this);
 }
 
@@ -172,6 +180,11 @@ uint64_t StatementImpl::execute() {
     UseScope scope(*handle_);
     ensureReady();
 
+    if (producesRows_) {
+        throw UsageError("this statement returns rows; run it with query() rather than execute()",
+                         sql_);
+    }
+
     runNative();
 
     MYSQL_STMT* statement = requireStatement();
@@ -184,7 +197,9 @@ uint64_t StatementImpl::execute() {
         mysql_stmt_store_result(statement);
         mysql_stmt_free_result(statement);
         discardRemainingResults();
-        throw UsageError("this statement returns rows; run it with query() rather than execute()",
+        // Reached only when the prepare did not announce a result set but the
+        // execution produced one, which a stored procedure call can do.
+        throw UsageError("this statement produced rows when it was run; use query() for it",
                          sql_);
     }
 
@@ -201,6 +216,11 @@ ResultSet StatementImpl::query() {
     UseScope scope(*handle_);
     ensureReady();
 
+    if (!producesRows_) {
+        throw UsageError("this statement returns no rows; run it with execute() rather than query()",
+                         sql_);
+    }
+
     runNative();
 
     MYSQL_STMT* statement = requireStatement();
@@ -209,7 +229,7 @@ ResultSet StatementImpl::query() {
     if (metadata == NULL) {
         discardRemainingResults();
         mysql_stmt_free_result(statement);
-        throw UsageError("this statement returns no rows; run it with execute() rather than query()",
+        throw UsageError("this statement produced no rows when it was run; use execute() for it",
                          sql_);
     }
 

@@ -48,7 +48,14 @@ public:
 
     /// The only row. Throws OutOfRangeError when there is not exactly one, so
     /// "this lookup must find one record" needs no hand-written check.
-    const Row& single() const;
+    ///
+    /// Returned by value on purpose. It is the one accessor people reach for
+    /// on a temporary - `connection.query(...).single()` - and a reference
+    /// into a result set that has already been destroyed is a bug the compiler
+    /// cannot always catch. A Row is a vector of values and a shared pointer,
+    /// so the copy is cheap, and `const Row& row = ...single();` is then safe
+    /// because the temporary's lifetime is extended.
+    Row single() const;
 
     /// The only row, or nothing. Throws when there is more than one.
     Nullable<Row> singleOrNone() const;

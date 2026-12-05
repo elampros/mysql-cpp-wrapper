@@ -29,7 +29,7 @@ const Row& ResultSet::at(std::size_t index) const {
     return rows_[index];
 }
 
-const Row& ResultSet::single() const {
+Row ResultSet::single() const {
     if (rows_.size() != 1) {
         std::ostringstream out;
         out << "expected exactly one row but the query returned " << rows_.size();

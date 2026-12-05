@@ -107,11 +107,7 @@ wrapper, because the failure surfaces far from the cause.
 Every refusal is an exception with a message that names the actual and the
 requested type.
 
-### Planned API surface
-
-Implemented so far: `Error`, `Nullable`, `Types`, `Value`.
-
-Still to come, in this order:
+### The API surface
 
 - `Library` — one-time client library initialisation and the per-thread
   `mysql_thread_init`/`mysql_thread_end` dance, handled internally so no
@@ -134,6 +130,45 @@ Still to come, in this order:
 - `ConnectionPool` — the piece services talk to. Health-checks on acquire,
   rolls back and resets session state on return, discards broken connections,
   bounded wait with `PoolError` on timeout.
+
+Still to come: a streaming result for queries too large to hold in memory.
+Everything above is implemented and tested.
+
+### Two things the tests found that review had not
+
+Worth recording, because they are the reason the integration suite is as
+thorough as it is.
+
+**A `TIME` of 838:59:59 arrived as 70:59:59.** The binary protocol carries a
+TIME's hour in a single byte and whole days in a separate field. The client
+library recombines them when reading but does not split them when writing, so
+an hour of 838 was sent as `838 & 0xff`. Unit tests could not have caught this;
+only a round trip through a real server could.
+
+**`query()` on an INSERT threw, but the row was already written.** The mistake
+was detected after executing. The prepare response already says whether a
+statement returns rows, so `query()` and `execute()` now refuse each other's
+statements before anything runs, and a misuse changes nothing.
+
+### Deliberate asymmetries
+
+A few places where the obvious thing was not chosen, with the reason:
+
+- **`ResultSet::single()` returns a `Row` by value**, while `at()` and the
+  iterators return references. `single()` is the one accessor people reach for
+  on a temporary - `connection.query(...).single()` - where a reference would
+  dangle. Returning by value makes `const Row& row = ...single();` safe through
+  lifetime extension. A `Row` is a vector and a shared pointer, so the copy is
+  cheap.
+- **Destroying a `Transaction` rolls back; destroying a `Savepoint` releases.**
+  A savepoint going out of scope means "this nested step finished"; a
+  transaction going out of scope without a commit means "nobody said this was
+  alright".
+- **The connection's thread guard is re-entrant.** Nested operations within one
+  thread are ordinary, and only a *second* thread is an error.
+- **`get<float>()` refuses a value it cannot hold exactly.** A `FLOAT` column is
+  fetched as a double, which holds every float exactly, so a genuine FLOAT round
+  trips; a real DOUBLE does not, and is refused rather than rounded.
 
 ### Internal structure
 

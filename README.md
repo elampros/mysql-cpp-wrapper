@@ -5,32 +5,102 @@ should never see a `MYSQL*`.
 
 The C driver is good and we keep it. What we do not keep is its API spreading
 through the service layer: raw handles, `MYSQL_BIND` arrays, truncation flags,
-manual escaping and error numbers. This library is the only code that talks to
-it.
+manual escaping, per-thread initialisation and bare error numbers. This library
+is the only code that talks to it.
 
 **No public header mentions the C client library.** That is a tested property,
-not an intention — see [DESIGN.md](DESIGN.md).
+not an intention; see [Why you can trust that](#why-you-can-trust-that).
 
-## Status
+Correctness is the first priority and convenience the second. Where the two
+disagree, this library throws an exception that names the problem rather than
+guessing what you meant.
 
-Early. The value layer is done and tested; the connection layer is next.
+## What it looks like
 
-| Component | State |
+```cpp
+#include "mysqlw/mysqlw.hpp"
+
+mysqlw::ConnectionConfig config;
+config.host("db.internal").user("service").password(secret).database("billing");
+
+mysqlw::Connection connection(config);
+
+// Parameters, never string building. This name can contain anything at all.
+connection.execute("INSERT INTO invoices (customer, total, due_on) VALUES (?, ?, ?)",
+                   "O'Brien & Sons", mysqlw::Decimal("1234.56"), mysqlw::Date(2026, 12, 31));
+
+const mysqlw::ResultSet invoices = connection.query(
+    "SELECT id, total, note FROM invoices WHERE customer = ?", "O'Brien & Sons");
+
+for (mysqlw::ResultSet::const_iterator row = invoices.begin(); row != invoices.end(); ++row) {
+    const uint64_t id          = row->get<uint64_t>("id");
+    const mysqlw::Decimal total = row->get<mysqlw::Decimal>("total");   // exact, never a double
+    const mysqlw::Nullable<std::string> note = row->getOpt<std::string>("note");
+    use(id, total, note.valueOr("(none)"));
+}
+```
+
+A transaction is a scope:
+
+```cpp
+mysqlw::Transaction transaction = connection.begin();
+connection.execute("UPDATE accounts SET balance = balance - ? WHERE id = ?", amount, from);
+connection.execute("UPDATE accounts SET balance = balance + ? WHERE id = ?", amount, to);
+transaction.commit();
+// Anything thrown above rolls this back on the way out. No path leaves half of
+// it done.
+```
+
+And a service holds a pool, not a connection:
+
+```cpp
+mysqlw::PooledConnection connection = application.database().acquire();
+connection->execute("UPDATE accounts SET balance = ? WHERE id = ?", balance, accountId);
+// Returned to the pool at the end of the scope, with anything still open
+// rolled back before the next borrower sees it.
+```
+
+See [`examples/quickstart.cpp`](examples/quickstart.cpp) and
+[`examples/service.cpp`](examples/service.cpp), both built by the ordinary build
+so they cannot rot. The service example includes the one piece of plumbing no
+wrapper can do for you: retrying a transaction the server rolled back, driven by
+`Error::isRetryable()`.
+
+## What it refuses to do
+
+Each of these is a bug this library makes impossible rather than discouraged.
+
+| It will not | Because |
 | --- | --- |
-| `Error` — exception hierarchy with categories, SQLSTATE, retryability | done |
-| `Nullable<T>` — an `optional` for C++11 | done |
-| `Blob`, `Date`, `Time`, `DateTime`, `Decimal` | done |
-| `Value` — strict, range-checked field access | done |
-| `Library`, `ConnectionConfig`, `Connection` | next |
-| `Statement`, `ResultSet`, `Row` | next |
-| `Transaction`, `ConnectionPool` | next |
+| Interpolate a value into SQL | Parameters are the only way to pass data; there is no escaping function to misuse |
+| Read a NULL as a value | `get<T>()` throws `NullValueError`; `getOpt<T>()` returns an empty `Nullable<T>` |
+| Truncate a number or a string | Reads are range-checked both ways; the strict `sql_mode` default makes writes fail too |
+| Turn a `DECIMAL` into a `double` | `get<double>()` on one throws and points at `asDecimal().toDouble()` |
+| Treat bytes as text | `Blob` is not `std::string`; a binary column read with `get<std::string>()` throws |
+| Guess at an ambiguous column name | Two columns called `id` in a join is an error, not a coin toss |
+| Reconnect behind your back | Auto-reconnect is off: a transparent reconnect loses an open transaction silently |
+| Nest transactions | An inner commit that does nothing is how data quietly disappears; use savepoints |
+| Share a connection between threads | A second thread throws `UsageError` instead of corrupting the wire protocol |
+| Hand out a connection with work left open | The pool rolls back on return, every time |
+
+## Supported platforms
+
+Every combination below is built and run by `scripts/test-matrix.sh`.
+
+| | MariaDB 10.11 server | MariaDB 5.5 server |
+| --- | --- | --- |
+| gcc 13, Connector/C 10.11, CMake 3.28 | tested | tested |
+| **gcc 4.8.5, libmysqlclient 5.5.68, cmake3 3.17 (CentOS 7)** | tested | tested |
+
+CentOS 7 with no devtoolset is the floor, which is why this is C++11 with its
+own `optional` and why only the common subset of the C API is used.
 
 ## Requirements
 
-- A C++11 compiler. gcc 4.8.5 (CentOS 7, no devtoolset) is the floor.
+- A C++11 compiler. gcc 4.8.5 is the oldest supported.
 - CMake 3.10 or newer. On CentOS 7 that means `cmake3` from EPEL.
 - MariaDB or MySQL client development files: `mariadb-devel` on CentOS 7,
-  `libmariadb-dev` on Debian/Ubuntu.
+  `libmariadb-dev` on Debian and Ubuntu.
 
 ## Build
 
@@ -39,8 +109,6 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
-
-Useful options:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -56,17 +124,58 @@ find_package(mysqlw REQUIRED)
 target_link_libraries(my_service PRIVATE mysqlw::mysqlw)
 ```
 
-Your service gets `mysqlw`'s headers and nothing else: the client library is
-linked privately, so `mysql.h` is not on your include path and cannot creep
-back into your code.
+Your service gets this library's headers and nothing else: the client library is
+linked `PRIVATE`, so `mysql.h` is not on your include path and cannot creep back
+into your code.
 
 ## Tests
 
-- `ctest -R unit` — no database required.
-- `ctest -R header_isolation` — fails if a public header mentions the C API.
-- Integration tests need a live server; see below. They are the real proof, so
-  they cover the full type matrix, transactions, deadlocks, connection loss and
-  pool behaviour under concurrency.
+149 of them: 71 that need nothing, 78 that need a server.
+
+```sh
+ctest --test-dir build -R unit               # no database needed
+ctest --test-dir build -R header_isolation   # fails if a public header leaks the C API
+
+# With a server:
+docker compose -f docker/docker-compose.yml up -d mariadb
+MYSQLW_TEST_HOST=127.0.0.1 MYSQLW_TEST_PORT=3307 \
+MYSQLW_TEST_USER=mysqlw MYSQLW_TEST_PASSWORD=mysqlw \
+MYSQLW_TEST_DATABASE=mysqlw_test ctest --test-dir build -R integration --output-on-failure
+
+# Or the whole matrix, both compilers and both servers:
+scripts/test-matrix.sh
+```
+
+Without `MYSQLW_TEST_DATABASE` the integration tests report themselves as
+skipped, so the suite stays green on a machine with no database.
+
+The integration tests are the real proof, so they go after the things that are
+easy to get wrong and hard to notice: every integer width at its limits in both
+signednesses, `DECIMAL` to twenty significant digits, four-byte UTF-8, binary
+data with embedded NUL bytes, a megabyte of `MEDIUMTEXT`, the full signed
+`-838:59:59` to `838:59:59` `TIME` range, microseconds, the zero date, `BIT`,
+`ENUM`, `SET`, `YEAR`, NULL in every kind of column, real deadlocks between two
+threads, lock wait timeouts, a connection killed from another session, and
+sixteen threads hammering a pool of four.
+
+There is no third party test framework. The oldest platform we support makes
+dependency-free the easier choice; `tests/Test.hpp` is all of it.
+
+## Why you can trust that
+
+The rule that service code never sees raw MySQL elements is enforced twice:
+
+1. `ctest -R header_isolation` greps every public header for `mysql.h`,
+   `MYSQL_*`, `my_bool` and friends, and fails the build if it finds one.
+2. The test and example targets link the library but are **never given the C
+   client library's include directory**. A public header that included
+   `<mysql.h>` would simply fail to compile.
+
+## Design
+
+[DESIGN.md](DESIGN.md) covers the decisions and why each was made: the error
+hierarchy, the value types and what the server can store that naive ones cannot
+hold, the strict conversion rules, and the internals.
 
 ## Licence
 

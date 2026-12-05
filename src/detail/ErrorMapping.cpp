@@ -31,6 +31,17 @@ const unsigned int kErWarnDataOutOfRange = 1264;
 const unsigned int kErWarnDataTruncated = 1265;
 const unsigned int kErTruncatedWrongValue = 1292;
 
+// Raised by the server while a connection is being set up. They are reported
+// through the same channel as any other server error, but they are connection
+// failures, not query failures, and no amount of retrying fixes them.
+const unsigned int kErAccessDeniedToDatabase = 1044;
+const unsigned int kErAccessDenied = 1045;
+const unsigned int kErUnknownDatabase = 1049;
+const unsigned int kErHostNotPrivileged = 1130;
+const unsigned int kErHostIsBlocked = 1129;
+const unsigned int kErNotSupportedAuthMode = 1251;
+const unsigned int kErDatabaseAccessDenied = 1044;
+
 const unsigned int kErServerShutdown = 1053;
 const unsigned int kErTooManyConnections = 1040;
 const unsigned int kErConnectionKilled = 1927;    // MariaDB
@@ -74,6 +85,25 @@ bool isConstraintViolation(unsigned int code, const char* sqlState) {
     // SQLSTATE class 23 is "integrity constraint violation", which catches
     // anything the list above misses, in any server version.
     return startsWith(sqlState, "23");
+}
+
+/// True for a server error raised while the connection was being established:
+/// wrong credentials, no such database, host not allowed.
+bool isAuthenticationFailure(unsigned int code, const char* sqlState) {
+    switch (code) {
+        case kErAccessDeniedToDatabase:
+        case kErAccessDenied:
+        case kErUnknownDatabase:
+        case kErHostNotPrivileged:
+        case kErHostIsBlocked:
+        case kErNotSupportedAuthMode:
+            return true;
+        default:
+            break;
+    }
+    // SQLSTATE class 28 is "invalid authorization specification", and 08 is
+    // "connection exception".
+    return startsWith(sqlState, "28");
 }
 
 bool isTruncation(unsigned int code, const char* sqlState) {
@@ -139,6 +169,11 @@ void throwNativeError(unsigned int code,
 
     if (isTruncation(code, sqlState)) {
         throw DataError(ErrorCategory::Truncation, code, state, text, context);
+    }
+
+    if (isAuthenticationFailure(code, sqlState)) {
+        // Being told "no" is not a transient condition.
+        throw ConnectionError(code, state, text, context, false);
     }
 
     if (code == kErTooManyConnections) {

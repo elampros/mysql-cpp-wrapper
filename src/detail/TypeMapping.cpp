@@ -236,7 +236,11 @@ Date dateFromNative(const MYSQL_TIME& native) {
 }
 
 Time timeFromNative(const MYSQL_TIME& native) {
-    return Time(static_cast<int>(native.hour),
+    // The client library folds the protocol's day field back into the hour
+    // when it reads a TIME, so day is normally zero here. It is added in
+    // anyway, so that a client which leaves it alone is also handled.
+    const int hours = static_cast<int>(native.day) * 24 + static_cast<int>(native.hour);
+    return Time(hours,
                 static_cast<int>(native.minute),
                 static_cast<int>(native.second),
                 static_cast<uint32_t>(native.second_part),
@@ -338,7 +342,16 @@ void encodeParameter(const Value& value, ParameterSlot& slot) {
         case ValueType::Time: {
             MYSQL_TIME native = emptyNativeTime();
             const Time time = value.asTime();
-            native.hour = static_cast<unsigned int>(time.hour());
+
+            // The binary protocol carries a TIME's hour in a single byte and
+            // puts whole days in a separate four byte field, so an hour of 838
+            // sent as-is arrives as 838 & 0xff, which is 70. The client library
+            // does not split it for us on the way out, although it does
+            // recombine day and hour on the way in. So we split it here.
+            const int totalHours = time.hour();
+            native.day = static_cast<unsigned int>(totalHours / 24);
+            native.hour = static_cast<unsigned int>(totalHours % 24);
+
             native.minute = static_cast<unsigned int>(time.minute());
             native.second = static_cast<unsigned int>(time.second());
             native.second_part = time.microsecond();
