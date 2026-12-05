@@ -1,0 +1,34 @@
+# Build directories
+build/
+build-*/
+cmake-build-*/
+out/
+
+# CLion / IDE
+.idea/
+*.iml
+.vscode/
+compile_commands.json
+
+# CMake artefacts
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+install_manifest.txt
+*.cmake.in.out
+
+# Binaries / objects
+*.o
+*.a
+*.so
+*.so.*
+*.d
+*.gcda
+*.gcno
+*.gcov
+
+# Local secrets / test configuration
+.env
+tests/local_config.*
